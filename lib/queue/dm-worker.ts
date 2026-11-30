@@ -64,6 +64,8 @@ import { TRACKED_LINK_ORDER } from "@/lib/tracking/link-order";
 import { hashRecipientId } from "@/lib/tracking/server";
 
 import { ZernioApiError } from "@/lib/zernio/client";
+import { handleInboundDmForAi } from "@/lib/ai";
+import { AI_ECHO_JOB_NAME, processAiEcho, type AiEchoJob } from "@/lib/ai/handoff";
 
 const BACKOFF_DELAYS = [5 * 60 * 1000, 15 * 60 * 1000, 45 * 60 * 1000];
 
@@ -1477,6 +1479,8 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
   });
 
   const dedupeId = `dm:${messageId}`;
+  // AI hook: a DM no campaign matched goes to the AI assistant (lib/ai).
+  let matchedCampaign = false;
 
   for (const automation of automations) {
     const matchResult = automation.matchAnyWord
@@ -1488,6 +1492,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
         );
 
     if (!matchResult.matched) continue;
+    matchedCampaign = true;
 
     const existingLog = await prisma.dmLog.findUnique({
       where: {
@@ -1710,9 +1715,24 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
       throw error;
     }
   }
+
+  // Campaigns first: the AI only answers when none matched. It never throws.
+  await handleInboundDmForAi({
+    instagramAccountId,
+    accountConnectionId: job.data.accountConnectionId,
+    senderId,
+    messageId,
+    messageText,
+    receivedAt: new Date(job.timestamp),
+    matchedCampaign,
+  });
 }
 
 async function dispatchJob(job: Job<DmQueueJob>): Promise<void> {
+  if (job.name === AI_ECHO_JOB_NAME) {
+    await processAiEcho(job.data as unknown as AiEchoJob);
+    return;
+  }
   if (job.name === POSTBACK_JOB_NAME) {
     return processPostback(job as Job<ProcessPostbackJob>);
   }

@@ -3,10 +3,11 @@ import { getCurrentWorkspaceId } from "@/lib/auth";
 import { getWorkspaceInstagramAccount } from "@/lib/instagram-accounts";
 import {
   getConversations,
-  sendDirectMessage,
+  sendDirectMessageUntracked,
   MetaApiError,
 } from "@/lib/instagram/provider";
 import { createInstagramContext } from "@/lib/instagram/provider";
+import { recordInboxReply } from "@/lib/ai/handoff";
 
 export interface ConversationListItem {
   id: string;
@@ -144,11 +145,19 @@ export async function POST(request: NextRequest) {
 
   try {
     const accessToken = await createInstagramContext(account);
-    const result = await sendDirectMessage({
+    // A person typed this, so it is sent untracked (not as a bot message) and
+    // pauses the AI assistant in this thread.
+    const result = await sendDirectMessageUntracked({
       context: accessToken,
       instagramAccountId: account.instagramId,
       userId: body.recipientId,
       message: text,
+    });
+    await recordInboxReply({
+      instagramId: account.instagramId,
+      userId: body.recipientId,
+      text,
+      mid: result?.message_id,
     });
     return NextResponse.json({ success: true, data: result });
   } catch (err) {

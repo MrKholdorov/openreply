@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db/client';
 import { getDMQueue, MESSAGE_JOB_NAME, POSTBACK_JOB_NAME } from '@/lib/queue/client';
 import { parseCommentEvents, parseMessageEvents, parsePostbackEvents, parseReadEvents } from '@/lib/meta/webhook';
 import { Prisma, type InstagramProvider } from '@/app/generated/prisma/client';
+import { clearPendingOnPostback, enqueueAiEchoes } from '@/lib/ai/handoff';
 
 const OPENING_DM_READ_FALLBACK_DELAY_MS = 5 * 60 * 1000;
 type InstagramPayload = Parameters<typeof parseCommentEvents>[0];
@@ -72,6 +73,7 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
     );
 
     for (const event of postbackEvents) {
+      await clearPendingOnPostback(event.instagramAccountId, event.userId);
       await queue.add(
         POSTBACK_JOB_NAME,
         {
@@ -127,6 +129,10 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
         });
       }
     }
+
+    // AI handoff: echoes of messages the account sent, checked 15 s later to
+    // tell a person replying by hand from the bot. Only Meta delivers echoes.
+    if (provider === 'META') await enqueueAiEchoes(payload, queue);
 
     // If a user reads the opening DM and never taps the button, deliver the
     // same next-step DM after five minutes. The worker no-ops this delayed job

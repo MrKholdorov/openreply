@@ -445,3 +445,53 @@ model PostbackDelivery {
   id String @id
   createdAt DateTime @default(now())
 }
+
+// ─── AI assistant (lib/ai) ──────────────────────────────────────────────────
+// Deliberately not related to upstream models: keyed by the Instagram account
+// ID so upstream schema changes never collide with these tables.
+
+/// Per-account switch and instructions for the AI DM assistant.
+model AiSettings {
+  id           String   @id @default(cuid())
+  instagramId  String   @unique
+  enabled      Boolean  @default(false)
+  systemPrompt String?  @db.Text
+  dailyLimit   Int      @default(50)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+/// One DM thread between a connected account and one Instagram user.
+model AiConversation {
+  id               String      @id @default(cuid())
+  instagramId      String
+  userId           String
+  /// Set when a person replies by hand; the AI stays quiet until then.
+  humanPausedUntil DateTime?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+  messages         AiMessage[]
+
+  @@unique([instagramId, userId])
+}
+
+model AiMessage {
+  id             String         @id @default(cuid())
+  conversationId String
+  role           AiMessageRole
+  text           String         @db.Text
+  /// Instagram message id, when known. Unique per thread for dedupe.
+  mid            String?
+  createdAt      DateTime       @default(now())
+  conversation   AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, mid])
+  @@index([conversationId, createdAt])
+}
+
+enum AiMessageRole {
+  USER
+  ASSISTANT
+  BOT
+  HUMAN
+}

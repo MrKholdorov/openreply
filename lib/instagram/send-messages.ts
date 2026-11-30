@@ -6,6 +6,7 @@ import {
   ZernioDeliveryUnconfirmedError,
 } from "@/lib/zernio/client";
 import type { InstagramContext, ZernioContext } from "./context";
+import { trackBotSend } from "@/lib/ai/bot-messages";
 
 type Button =
   | { type: "url"; title: string; url: string }
@@ -73,7 +74,7 @@ function linkButtons(buttons: meta.LinkButton[]): Button[] {
     .map(({ title, url }) => ({ type: "url", title: title.slice(0, 20), url }));
 }
 
-export async function sendPrivateReply({
+export async function sendPrivateReplyUntracked({
   context,
   instagramAccountId,
   commentId,
@@ -96,7 +97,7 @@ export async function sendPrivateReply({
   return sendZernioMessage({ context, commentId, postId, text: message });
 }
 
-export async function sendPrivateReplyWithButton({
+export async function sendPrivateReplyWithButtonUntracked({
   context,
   instagramAccountId,
   commentId,
@@ -131,7 +132,7 @@ export async function sendPrivateReplyWithButton({
   });
 }
 
-export async function sendDirectMessageWithButton({
+export async function sendDirectMessageWithButtonUntracked({
   context,
   instagramAccountId,
   userId,
@@ -163,7 +164,7 @@ export async function sendDirectMessageWithButton({
   });
 }
 
-export async function sendPrivateReplyWithLinkButton({
+export async function sendPrivateReplyWithLinkButtonUntracked({
   context,
   instagramAccountId,
   commentId,
@@ -195,7 +196,7 @@ export async function sendPrivateReplyWithLinkButton({
   });
 }
 
-export async function sendDirectMessage({
+export async function sendDirectMessageUntracked({
   context,
   instagramAccountId,
   userId,
@@ -216,7 +217,7 @@ export async function sendDirectMessage({
   return sendZernioMessage({ context, recipientId: userId, text: message });
 }
 
-export async function sendDirectMessageWithLinkButton({
+export async function sendDirectMessageWithLinkButtonUntracked({
   context,
   instagramAccountId,
   userId,
@@ -270,3 +271,56 @@ export async function sendCommentReply({
   if (!result?.data?.commentId) throw new ZernioDeliveryUnconfirmedError();
   return { id: result.data.commentId };
 }
+
+// ─── Tracked sends (lib/ai) ─────────────────────────────────────────────────────
+// Every DM the bot sends is recorded (message id, text hash, pending button) so
+// the AI can tell the bot's own echoes from a person replying by hand, and can
+// resend a pending button when someone types "ha". Recording runs in the
+// background and never delays or fails the send.
+
+export const sendPrivateReply = trackBotSend(sendPrivateReplyUntracked, (a) => ({
+  instagramAccountId: a.instagramAccountId,
+  text: a.message,
+  button: { kind: "none" },
+}));
+
+export const sendPrivateReplyWithButton = trackBotSend(
+  sendPrivateReplyWithButtonUntracked,
+  (a) => ({
+    instagramAccountId: a.instagramAccountId,
+    text: a.text,
+    button: { kind: "postback", buttonTitle: a.buttonTitle, payload: a.payload },
+  })
+);
+
+export const sendDirectMessageWithButton = trackBotSend(
+  sendDirectMessageWithButtonUntracked,
+  (a) => ({
+    instagramAccountId: a.instagramAccountId,
+    userId: a.userId,
+    text: a.text,
+    button: { kind: "postback", buttonTitle: a.buttonTitle, payload: a.payload },
+  })
+);
+
+export const sendPrivateReplyWithLinkButton = trackBotSend(
+  sendPrivateReplyWithLinkButtonUntracked,
+  (a) => ({ instagramAccountId: a.instagramAccountId, text: a.text, button: { kind: "link" } })
+);
+
+export const sendDirectMessage = trackBotSend(sendDirectMessageUntracked, (a) => ({
+  instagramAccountId: a.instagramAccountId,
+  userId: a.userId,
+  text: a.message,
+  button: { kind: "none" },
+}));
+
+export const sendDirectMessageWithLinkButton = trackBotSend(
+  sendDirectMessageWithLinkButtonUntracked,
+  (a) => ({
+    instagramAccountId: a.instagramAccountId,
+    userId: a.userId,
+    text: a.text,
+    button: { kind: "link" },
+  })
+);

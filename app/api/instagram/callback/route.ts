@@ -3,8 +3,8 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { getBaseUrl, isUnifiedLogin, requireEnv } from "@/lib/env";
 import { canConnectInstagramAccount } from "@/lib/instagram-accounts";
+import { discoverInstagramAccounts } from "@/lib/meta/account-discovery";
 import {
-  getAssignedInstagramAccounts,
   getLongLivedToken,
   getUnifiedTokenExpiry,
   getUserInfo,
@@ -72,9 +72,14 @@ export async function GET(request: NextRequest) {
         return null;
       });
       // One Unified login can grant several Instagram accounts; connect each.
-      accountIds = (await getAssignedInstagramAccounts(accessToken)).map(
-        (account) => account.id
-      );
+      // Several lookup routes in order, ending with META_INSTAGRAM_ACCOUNT_IDS
+      // (see lib/meta/account-discovery.ts for why one is not enough).
+      accountIds = (
+        await discoverInstagramAccounts(accessToken, {
+          appId: requireEnv("META_APP_ID"),
+          appSecret: requireEnv("FACEBOOK_APP_SECRET"),
+        })
+      ).map((account) => account.id);
     } else {
       // Instagram Login, unchanged: swap for a 60-day token, one account (me).
       const longLived = await getLongLivedToken(codeToken);

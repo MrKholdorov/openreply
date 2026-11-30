@@ -28,7 +28,11 @@ export async function GET(request: NextRequest, { params }: RedirectRouteProps) 
   });
 
   if (!trackedLink) {
-    return NextResponse.redirect(new URL("/", request.url), { status: 302 });
+    // Behind a proxy (Railway, Docker) request.url is the internal address,
+    // e.g. http://localhost:3000, so build the fallback from the public URL.
+    return NextResponse.redirect(new URL("/", process.env.NEXTAUTH_URL ?? request.url), {
+      status: 302,
+    });
   }
 
   await prisma.linkClick.create({
