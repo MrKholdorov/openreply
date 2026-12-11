@@ -6,6 +6,7 @@
 
 import { Queue } from "bullmq";
 import Redis from "ioredis";
+import { createInlineQueue } from "./inline-queue";
 
 let connection: Redis | null = null;
 
@@ -92,7 +93,67 @@ export const MESSAGE_JOB_NAME = "process-message";
 
 let dmQueue: Queue<DmQueueJob> | null = null;
 
+// Matches AI_ECHO_JOB_NAME in lib/ai/handoff.ts. Not imported, to keep this
+// queue client free of handoff's runtime dependencies (prisma, Meta API).
+const AI_ECHO_JOB_NAME = "ai-echo";
+const INLINE_JOB_DEDUPE_TTL_SECONDS = 24 * 60 * 60;
+
+/** QUEUE_MODE=inline runs jobs inside the webhook request, with no worker. */
+export function isInlineQueueMode(): boolean {
+  return process.env.QUEUE_MODE === "inline";
+}
+
+function createInlineDMQueue(): Queue<DmQueueJob> {
+  const inline = createInlineQueue({
+    run: async (name, data, jobId) => {
+      // BullMQ dropped a second add() with the same jobId. Keep that guarantee
+      // inline, or a webhook Meta redelivers while the first run is still
+      // sending would send the same DM twice.
+      if (jobId) {
+        const claimed = await getRedisConnection().set(
+          `inline-job:${jobId}`,
+          "1",
+          "EX",
+          INLINE_JOB_DEDUPE_TTL_SECONDS,
+          "NX"
+        );
+        if (claimed !== "OK") return;
+      }
+      const { runJobInline } = await import("./dm-worker");
+      await runJobInline(name, data, jobId);
+    },
+    onSkip: async (name, jobId, delayMs) => {
+      // Every bot DM produces an echo check; logging each skip would flood
+      // the operational events table.
+      if (name === AI_ECHO_JOB_NAME) return;
+      const { prisma } = await import("@/lib/db/client");
+      await prisma.operationalEvent
+        .create({
+          data: {
+            source: "WORKER",
+            level: "WARNING",
+            message: `Delayed job ${name} skipped: QUEUE_MODE=inline has no worker to run it later`,
+            payload: { jobId: jobId ?? null, delayMs },
+          },
+        })
+        .catch(() => {});
+    },
+    // runJobInline has already recorded the failure as an operational event.
+    onError: (name, jobId, error) => {
+      console.error(
+        `[Inline queue] Job ${jobId ?? name} failed:`,
+        error instanceof Error ? error.message : error
+      );
+    },
+  });
+  // Callers use only add() and getJobCounts(), which InlineQueue implements.
+  return inline as unknown as Queue<DmQueueJob>;
+}
+
 export function getDMQueue(): Queue<DmQueueJob> {
+  if (!dmQueue && isInlineQueueMode()) {
+    dmQueue = createInlineDMQueue();
+  }
   if (!dmQueue) {
     dmQueue = new Queue<DmQueueJob>("dm-processing", {
       connection: getRedisConnection(),

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db/client";
-import { getDMQueue, getRedisConnection } from "@/lib/queue/client";
+import {
+  getDMQueue,
+  getRedisConnection,
+  isInlineQueueMode,
+} from "@/lib/queue/client";
 import { getWorkerHealth } from "@/lib/ops/worker-health";
 
 export const runtime = "nodejs";
@@ -93,11 +97,13 @@ export async function GET() {
     })),
   ]);
 
+  // QUEUE_MODE=inline runs jobs inside the webhook request, so there is no
+  // worker process and no heartbeat to expect.
   const healthy =
     database.status === "ok" &&
     redis.status === "ok" &&
     queue.status === "ok" &&
-    worker.healthy;
+    (isInlineQueueMode() || worker.healthy);
 
   return NextResponse.json(
     {

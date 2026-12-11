@@ -1803,6 +1803,34 @@ async function recordWorkerFailure(
   }
 }
 
+/**
+ * Runs one job in the current process (QUEUE_MODE=inline, see inline-queue.ts).
+ * The job-shaped object carries only the fields the processors read.
+ */
+export async function runJobInline(
+  name: string,
+  data: DmQueueJob,
+  jobId: string | undefined
+): Promise<void> {
+  const job = {
+    name,
+    data,
+    id: jobId,
+    attemptsMade: 0,
+    timestamp: Date.now(),
+    opts: {},
+  } as unknown as Job<DmQueueJob>;
+  try {
+    await processJob(job);
+  } catch (error) {
+    await recordWorkerFailure(
+      job,
+      error instanceof Error ? error : new Error(formatError(error))
+    );
+    throw error;
+  }
+}
+
 export function createDMWorker(): Worker<DmQueueJob> {
   const worker = new Worker<DmQueueJob>("dm-processing", processJob, {
     connection: getRedisConnection(),
